@@ -1,0 +1,6 @@
+{
+  "name": "TRAVELTECH MARKET",
+  "description": "International visa application assistance, flight booking search, and laptop e-commerce marketplace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
