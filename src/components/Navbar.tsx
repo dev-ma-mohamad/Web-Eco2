@@ -9,6 +9,7 @@ export function Navbar() {
     lang,
     setLang,
     theme,
+    setTheme,
     toggleTheme,
     activeView,
     navigate,
@@ -50,7 +51,7 @@ export function Navbar() {
         </button>
 
         {/* Zone 2: Concise Single-Line Navigation Links */}
-        <nav className="hidden lg:flex items-center gap-7" aria-label="Main Navigation">
+        <nav className="hidden lg:flex items-center gap-5 xl:gap-7" aria-label="Main Navigation">
           {navItems.map((item) => {
             const isActive = activeView === item.id;
             return (
@@ -90,12 +91,45 @@ export function Navbar() {
             </select>
           </div>
 
-          {/* Theme Toggle */}
+          {/* Light / Dark Mode Switcher */}
+          <div
+            role="group"
+            aria-label={t.theme.label}
+            className="hidden md:inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-900 shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => setTheme('light')}
+              aria-pressed={theme === 'light'}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                theme === 'light'
+                  ? 'bg-white text-[#0A192F] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              <Sun className="h-3.5 w-3.5 text-amber-500" />
+              <span>{t.theme.light}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme('dark')}
+              aria-pressed={theme === 'dark'}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                theme === 'dark'
+                  ? 'bg-[#D4AF37] text-[#081224] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              <Moon className="h-3.5 w-3.5" />
+              <span>{t.theme.dark}</span>
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={toggleTheme}
             aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-[#0A192F] transition-colors dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white shrink-0"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-[#0A192F] transition-colors md:hidden dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white shrink-0"
           >
             {theme === 'dark' ? <Sun className="h-4 w-4 text-[#D4AF37]" /> : <Moon className="h-4 w-4" />}
           </button>
@@ -166,6 +200,38 @@ export function Navbar() {
               <User className="h-4 w-4" />
               <span>{firebaseUser ? t.nav.account : t.nav.signIn}</span>
             </button>
+            <div className="mt-3 flex items-center justify-between border-t border-slate-200 pt-3 dark:border-slate-800">
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                {t.theme.label}
+              </span>
+              <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setTheme('light')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold ${
+                    theme === 'light'
+                      ? 'bg-white text-[#0A192F] shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Sun className="h-3.5 w-3.5 text-amber-500" />
+                  <span>{t.theme.light}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTheme('dark')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold ${
+                    theme === 'dark'
+                      ? 'bg-[#D4AF37] text-[#081224] shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Moon className="h-3.5 w-3.5" />
+                  <span>{t.theme.dark}</span>
+                </button>
+              </div>
+            </div>
+
             <div className="mt-3 flex items-center justify-between border-t border-slate-200 pt-3 dark:border-slate-800">
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 Language / Langue / اللغة

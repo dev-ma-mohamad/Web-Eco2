@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext.tsx';
+import { FALLBACK_FLEET_LISTINGS } from '../data/catalog.ts';
 import type { FleetListing, FleetReview } from '../types/index.ts';
 
 export function AssetDetailPage() {
@@ -44,8 +45,14 @@ export function AssetDetailPage() {
       setListing(data.listing);
       setReviews(data.reviews || []);
     } catch {
-      showToast('Unable to load aircraft or vessel details.', 'error');
-      navigate('fleet');
+      const fallback = FALLBACK_FLEET_LISTINGS.find((item) => item.id === id);
+      if (fallback) {
+        setListing(fallback);
+        setReviews([]);
+      } else {
+        showToast('Unable to load aircraft or vessel details.', 'error');
+        navigate('fleet');
+      }
     } finally {
       setLoading(false);
     }

@@ -1,8 +1,8 @@
-import { Mail, MapPin, Phone, ShieldCheck } from 'lucide-react';
+import { Mail, MapPin, Moon, Phone, ShieldCheck, Sun } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 
 export function Footer() {
-  const { t, navigate, dbUser } = useApp();
+  const { t, navigate, dbUser, theme, setTheme } = useApp();
 
   return (
     <footer className="border-t border-slate-200 bg-[#071326] text-slate-300 dark:border-slate-800 dark:bg-[#040A15]">
@@ -145,9 +145,43 @@ export function Footer() {
           </div>
         </div>
 
-        <div className="mt-12 flex flex-col items-center justify-between gap-4 border-t border-slate-800 pt-8 text-xs text-slate-500 sm:flex-row">
+        <div className="mt-12 flex flex-col items-center justify-between gap-4 border-t border-slate-800 pt-8 text-xs text-slate-400 sm:flex-row">
           <p>{t.footer.copyright}</p>
-          <p>English · Français · العربية</p>
+          <div className="flex items-center gap-4">
+            <div
+              role="group"
+              aria-label={t.theme.label}
+              className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-900/90 p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => setTheme('light')}
+                aria-pressed={theme === 'light'}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  theme === 'light'
+                    ? 'bg-white text-[#0A192F]'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Sun className="h-3.5 w-3.5 text-amber-500" />
+                <span>{t.theme.light}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme('dark')}
+                aria-pressed={theme === 'dark'}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  theme === 'dark'
+                    ? 'bg-[#D4AF37] text-[#081224]'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Moon className="h-3.5 w-3.5" />
+                <span>{t.theme.dark}</span>
+              </button>
+            </div>
+            <span className="text-slate-500">English · Français · العربية</span>
+          </div>
         </div>
       </div>
     </footer>

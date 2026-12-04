@@ -1,6 +1,7 @@
 import { Anchor, Plane, Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext.tsx';
+import { FALLBACK_FLEET_LISTINGS } from '../data/catalog.ts';
 import type { FleetListing } from '../types/index.ts';
 import { ProductCard } from './ProductCard.tsx';
 
@@ -93,13 +94,41 @@ export function FleetMarketPage() {
     params.set('sort', sort);
 
     fetch(`/api/fleet?${params.toString()}`)
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error('Fleet fetch failed');
+        return res.json();
+      })
       .then((data: { items?: FleetListing[] }) => {
         setListings(data.items || []);
       })
-      .catch(() => showToast('Unable to load aircraft and boats catalog.', 'error'))
+      .catch(() => {
+        let local = [...FALLBACK_FLEET_LISTINGS];
+        if (q.trim()) {
+          const lower = q.trim().toLowerCase();
+          local = local.filter(
+            (item) =>
+              item.name.toLowerCase().includes(lower) ||
+              item.manufacturer.toLowerCase().includes(lower) ||
+              item.engines.toLowerCase().includes(lower) ||
+              item.category.toLowerCase().includes(lower),
+          );
+        }
+        if (domain !== 'All') local = local.filter((i) => i.domain === domain);
+        if (category !== 'All') local = local.filter((i) => i.category === category);
+        if (manufacturer !== 'All') local = local.filter((i) => i.manufacturer === manufacturer);
+        if (Number(maxPrice) < MAX_BUDGET_SLIDER) {
+          local = local.filter((i) => i.price <= Number(maxPrice));
+        }
+        if (inStockOnly) local = local.filter((i) => i.stock > 0);
+        if (sort === 'price_asc') local.sort((a, b) => a.price - b.price);
+        else if (sort === 'price_desc') local.sort((a, b) => b.price - a.price);
+        else if (sort === 'rating') local.sort((a, b) => Number(b.rating) - Number(a.rating));
+        else if (sort === 'newest') local.sort((a, b) => b.yearBuilt - a.yearBuilt);
+        else local.sort((a, b) => b.popularity - a.popularity);
+        setListings(local);
+      })
       .finally(() => setLoading(false));
-  }, [q, domain, category, manufacturer, maxPrice, inStockOnly, sort, showToast]);
+  }, [q, domain, category, manufacturer, maxPrice, inStockOnly, sort]);
 
   const handleDomainSelect = (nextDomain: 'All' | 'Aircraft' | 'Boats') => {
     setDomain(nextDomain);

@@ -28,6 +28,7 @@ interface AppContextValue {
   refreshUserProfile: () => Promise<void>;
 
   theme: ThemeMode;
+  setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
 
   lang: Language;
@@ -79,10 +80,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authLoading, setAuthLoading] = useState(true);
   const [stripeConfigured, setStripeConfigured] = useState(false);
 
-  const [theme, setTheme] = useState<ThemeMode>(() => {
+  const [theme, setThemeState] = useState<ThemeMode>(() => {
     if (typeof window !== 'undefined') {
       const saved = window.localStorage.getItem('ttm_theme');
       if (saved === 'dark' || saved === 'light') return saved;
+      if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        return 'dark';
+      }
     }
     return 'light';
   });
@@ -132,6 +136,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } else {
       root.classList.remove('dark');
     }
+    root.style.colorScheme = theme;
     window.localStorage.setItem('ttm_theme', theme);
   }, [theme]);
 
@@ -146,8 +151,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setLangState(nextLang);
   }, []);
 
+  const setTheme = useCallback((nextTheme: ThemeMode) => {
+    setThemeState(nextTheme);
+  }, []);
+
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+    setThemeState((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 
   useEffect(() => {
@@ -379,6 +388,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         getAuthHeaders,
         refreshUserProfile,
         theme,
+        setTheme,
         toggleTheme,
         lang,
         setLang,

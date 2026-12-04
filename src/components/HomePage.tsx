@@ -2,6 +2,7 @@ import { Anchor, ArrowRight, CheckCircle2, FileCheck2, Plane, ShieldAlert, Tag }
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext.tsx';
+import { FALLBACK_FLEET_LISTINGS, FALLBACK_VISA_SERVICES } from '../data/catalog.ts';
 import type { FleetListing, VisaService } from '../types/index.ts';
 import { ProductCard } from './ProductCard.tsx';
 
@@ -59,13 +60,26 @@ export function HomePage() {
   );
 
   useEffect(() => {
+    const applyFallback = () => {
+      setFeaturedFleet(FALLBACK_FLEET_LISTINGS.filter((item) => item.featured).slice(0, 6));
+      setFeaturedVisas(FALLBACK_VISA_SERVICES.slice(0, 8));
+    };
     fetch('/api/bootstrap')
-      .then((res) => res.json())
-      .then((data: { featuredFleet?: FleetListing[]; featuredVisas?: VisaService[] }) => {
-        setFeaturedFleet(data.featuredFleet || []);
-        setFeaturedVisas(data.featuredVisas || []);
+      .then((res) => {
+        if (!res.ok) throw new Error('Bootstrap error');
+        return res.json();
       })
-      .catch(() => {})
+      .then((data: { featuredFleet?: FleetListing[]; featuredVisas?: VisaService[] }) => {
+        const fleet = data.featuredFleet || [];
+        const visas = data.featuredVisas || [];
+        setFeaturedFleet(
+          fleet.length > 0
+            ? fleet
+            : FALLBACK_FLEET_LISTINGS.filter((item) => item.featured).slice(0, 6),
+        );
+        setFeaturedVisas(visas.length > 0 ? visas : FALLBACK_VISA_SERVICES.slice(0, 8));
+      })
+      .catch(applyFallback)
       .finally(() => setLoading(false));
   }, []);
 

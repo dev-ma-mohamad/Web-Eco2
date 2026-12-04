@@ -3,9 +3,14 @@
 
 @layer base {
   :root {
+    color-scheme: light;
     --font-display: 'Plus Jakarta Sans', 'Cairo', system-ui, sans-serif;
     --font-body: 'DM Sans', 'Cairo', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  html.dark {
+    color-scheme: dark;
   }
 
   html {

@@ -4,6 +4,11 @@ export const TRANSLATIONS: Record<
   Language,
   {
     brand: string;
+    theme: {
+      label: string;
+      light: string;
+      dark: string;
+    };
     nav: {
       home: string;
       visas: string;
@@ -150,6 +155,11 @@ export const TRANSLATIONS: Record<
 > = {
   en: {
     brand: 'TRAVELTECH MARKET',
+    theme: {
+      label: 'Appearance',
+      light: 'Light',
+      dark: 'Dark',
+    },
     nav: {
       home: 'Home',
       visas: 'Visas',
@@ -306,6 +316,11 @@ export const TRANSLATIONS: Record<
   },
   fr: {
     brand: 'TRAVELTECH MARKET',
+    theme: {
+      label: 'Thème',
+      light: 'Clair',
+      dark: 'Sombre',
+    },
     nav: {
       home: 'Accueil',
       visas: 'Visas',
@@ -462,6 +477,11 @@ export const TRANSLATIONS: Record<
   },
   ar: {
     brand: 'TRAVELTECH MARKET',
+    theme: {
+      label: 'المظهر',
+      light: 'فاتح',
+      dark: 'داكن',
+    },
     nav: {
       home: 'الرئيسية',
       visas: 'التأشيرات',

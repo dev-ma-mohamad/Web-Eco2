@@ -141,9 +141,17 @@ export function AccountPage() {
   }
 
   if (!firebaseUser) {
+    let guestFlights: FlightBooking[] = [];
+    try {
+      const raw = window.localStorage.getItem('ttm_guest_flight_bookings');
+      guestFlights = raw ? (JSON.parse(raw) as FlightBooking[]) : [];
+    } catch {
+      guestFlights = [];
+    }
+
     return (
-      <div className="mx-auto max-w-lg px-4 py-20 sm:px-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-[#0D1A2F]">
+      <div className="mx-auto max-w-2xl px-4 py-16 sm:px-6 space-y-8">
+        <div className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-[#0D1A2F]">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#0A192F] text-[#D4AF37]">
             <ShieldCheck className="h-6 w-6" />
           </div>
@@ -164,6 +172,49 @@ export function AccountPage() {
             Authentication, multi-factor verification, and password recovery are secured directly through Google OAuth &amp; Firebase Identity.
           </p>
         </div>
+
+        {guestFlights.length > 0 && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0D1A2F]">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-[#0A192F] dark:text-white">
+                Saved Flight Reservations ({guestFlights.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => navigate('flights')}
+                className="text-xs font-semibold text-sky-700 hover:underline dark:text-sky-400"
+              >
+                Book Another Flight
+              </button>
+            </div>
+            <div className="mt-4 space-y-3">
+              {guestFlights.map((b) => (
+                <div
+                  key={b.bookingRef}
+                  className="flex flex-col justify-between gap-2 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center dark:border-slate-800"
+                >
+                  <div>
+                    <div className="font-mono-num text-xs font-bold text-sky-700 dark:text-sky-400">
+                      {b.bookingRef}
+                    </div>
+                    <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                      {b.originCity} ({b.originCode}) → {b.destinationCity} ({b.destinationCode})
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {b.airlineName} {b.flightNumber} · {b.departureDate} · {b.cabinClass}
+                    </div>
+                  </div>
+                  <div className="text-start sm:text-end">
+                    <div className="font-mono-num text-base font-bold text-[#0A192F] dark:text-[#D4AF37]">
+                      ${b.totalPrice.toLocaleString()}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">{b.status}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     );
   }

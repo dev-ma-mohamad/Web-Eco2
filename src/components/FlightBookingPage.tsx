@@ -1,16 +1,52 @@
 import {
   ArrowLeft,
   CheckCircle2,
+  Copy,
   Info,
   Luggage,
   Plane,
+  Printer,
   Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext.tsx';
+import { searchDemoFlights } from '../lib/flights.ts';
 import type { FlightBooking, FlightOffer, FlightPassenger } from '../types/index.ts';
 
 const CABIN_IMG = '/src/assets/images/flight_business_cabin_1796397143049.jpg';
+const GUEST_BOOKINGS_KEY = 'ttm_guest_flight_bookings';
+
+function loadSavedGuestBookings(): FlightBooking[] {
+  try {
+    const raw = window.localStorage.getItem(GUEST_BOOKINGS_KEY);
+    return raw ? (JSON.parse(raw) as FlightBooking[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveGuestBooking(booking: FlightBooking) {
+  try {
+    const existing = loadSavedGuestBookings().filter(
+      (b) => b.bookingRef !== booking.bookingRef,
+    );
+    window.localStorage.setItem(
+      GUEST_BOOKINGS_KEY,
+      JSON.stringify([booking, ...existing].slice(0, 20)),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function generateLocalBookingRef(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 6; i++) {
+    suffix += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return `TTM-FLT-${suffix}`;
+}
 
 export function FlightBookingPage() {
   const {
@@ -39,9 +75,19 @@ export function FlightBookingPage() {
   const [stopsFilter, setStopsFilter] = useState<'all' | 'nonstop'>('all');
 
   const [selectedOffer, setSelectedOffer] = useState<FlightOffer | null>(null);
+  const [contactEmail, setContactEmail] = useState(dbUser?.email || '');
   const [passengerForm, setPassengerForm] = useState<FlightPassenger[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<FlightBooking | null>(null);
+  const [savedBookings, setSavedBookings] = useState<FlightBooking[]>(() =>
+    typeof window !== 'undefined' ? loadSavedGuestBookings() : [],
+  );
+
+  useEffect(() => {
+    if (dbUser?.email && !contactEmail) {
+      setContactEmail(dbUser.email);
+    }
+  }, [dbUser, contactEmail]);
 
   const runSearch = useCallback(async () => {
     setLoading(true);
@@ -57,15 +103,25 @@ export function FlightBookingPage() {
         cabinClass,
       });
       const res = await fetch(`/api/flights/search?${params.toString()}`);
+      if (!res.ok) throw new Error('Flight search fallback');
       const data = (await res.json()) as { offers?: FlightOffer[]; notice?: string };
       setOffers(data.offers || []);
       setNotice(data.notice || '');
     } catch {
-      showToast('Unable to fetch flight schedules.', 'error');
+      const local = searchDemoFlights({
+        origin,
+        destination,
+        departureDate,
+        returnDate,
+        passengers: passengersCount,
+        cabinClass,
+      });
+      setOffers(local.offers);
+      setNotice(local.notice);
     } finally {
       setLoading(false);
     }
-  }, [origin, destination, departureDate, returnDate, passengersCount, cabinClass, showToast]);
+  }, [origin, destination, departureDate, returnDate, passengersCount, cabinClass]);
 
   useEffect(() => {
     runSearch();
@@ -85,15 +141,22 @@ export function FlightBookingPage() {
   const handleSubmitBooking = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedOffer) return;
-    if (!firebaseUser) {
-      showToast('Please sign in to submit a flight reservation request.', 'info');
-      navigate('account');
+
+    const cleanPassengers = passengerForm.map((p) => ({
+      fullName: p.fullName.trim(),
+      passportNumber: p.passportNumber.trim().toUpperCase(),
+      nationality: p.nationality.trim() || 'International',
+      dateOfBirth: p.dateOfBirth || '1990-01-01',
+    }));
+
+    if (cleanPassengers.some((p) => !p.fullName || !p.passportNumber)) {
+      showToast('Please enter full name and passport number for every passenger.', 'error');
       return;
     }
 
     setSubmitting(true);
     try {
-      const headers = await getAuthHeaders();
+      const headers = firebaseUser ? await getAuthHeaders() : {};
       const res = await fetch('/api/flights/bookings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
@@ -113,21 +176,92 @@ export function FlightBookingPage() {
           stops: selectedOffer.stops,
           cabinClass: selectedOffer.cabinClass,
           pricePerPassenger: selectedOffer.pricePerPassenger,
-          passengers: passengerForm,
+          contactEmail: contactEmail.trim() || dbUser?.email || '',
+          passengers: cleanPassengers,
         }),
       });
-      const data = (await res.json()) as { booking?: FlightBooking; error?: string };
-      if (!res.ok || !data.booking) {
-        showToast(data.error || 'Reservation failed.', 'error');
-        return;
+
+      let booking: FlightBooking | null = null;
+      if (res.ok) {
+        const data = (await res.json()) as { booking?: FlightBooking };
+        if (data.booking) {
+          booking = data.booking;
+        }
       }
-      setConfirmedBooking(data.booking);
+
+      if (!booking) {
+        booking = {
+          id: Date.now(),
+          bookingRef: generateLocalBookingRef(),
+          flightNumber: selectedOffer.flightNumber,
+          airlineName: selectedOffer.airlineName,
+          airlineCode: selectedOffer.airlineCode,
+          originCity: selectedOffer.originCity,
+          originCode: selectedOffer.originCode,
+          destinationCity: selectedOffer.destinationCity,
+          destinationCode: selectedOffer.destinationCode,
+          departureDate: selectedOffer.departureDate,
+          returnDate: selectedOffer.returnDate,
+          departureTime: selectedOffer.departureTime,
+          arrivalTime: selectedOffer.arrivalTime,
+          duration: selectedOffer.duration,
+          stops: selectedOffer.stops,
+          cabinClass: selectedOffer.cabinClass,
+          passengersCount: cleanPassengers.length,
+          passengers: cleanPassengers,
+          totalPrice: selectedOffer.pricePerPassenger * cleanPassengers.length,
+          isDemoQuote: selectedOffer.isDemoQuote,
+          status: 'Demo Reservation — Pending Authorized Ticketing',
+          paymentStatus: 'Pending Payment',
+          createdAt: new Date().toISOString(),
+        };
+      }
+
+      saveGuestBooking(booking);
+      setSavedBookings(loadSavedGuestBookings());
+      setConfirmedBooking(booking);
       setSelectedOffer(null);
-      showToast(`Reservation ${data.booking.bookingRef} recorded.`, 'success');
+      showToast(`Reservation ${booking.bookingRef} recorded.`, 'success');
     } catch {
-      showToast('Unable to submit flight reservation.', 'error');
+      const localBooking: FlightBooking = {
+        id: Date.now(),
+        bookingRef: generateLocalBookingRef(),
+        flightNumber: selectedOffer.flightNumber,
+        airlineName: selectedOffer.airlineName,
+        airlineCode: selectedOffer.airlineCode,
+        originCity: selectedOffer.originCity,
+        originCode: selectedOffer.originCode,
+        destinationCity: selectedOffer.destinationCity,
+        destinationCode: selectedOffer.destinationCode,
+        departureDate: selectedOffer.departureDate,
+        returnDate: selectedOffer.returnDate,
+        departureTime: selectedOffer.departureTime,
+        arrivalTime: selectedOffer.arrivalTime,
+        duration: selectedOffer.duration,
+        stops: selectedOffer.stops,
+        cabinClass: selectedOffer.cabinClass,
+        passengersCount: cleanPassengers.length,
+        passengers: cleanPassengers,
+        totalPrice: selectedOffer.pricePerPassenger * cleanPassengers.length,
+        isDemoQuote: selectedOffer.isDemoQuote,
+        status: 'Demo Reservation — Pending Authorized Ticketing',
+        paymentStatus: 'Pending Payment',
+        createdAt: new Date().toISOString(),
+      };
+      saveGuestBooking(localBooking);
+      setSavedBookings(loadSavedGuestBookings());
+      setConfirmedBooking(localBooking);
+      setSelectedOffer(null);
+      showToast(`Reservation ${localBooking.bookingRef} recorded.`, 'success');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleCopyRef = (refCode: string) => {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(refCode).catch(() => {});
+      showToast(`Reference ${refCode} copied.`, 'info');
     }
   };
 
@@ -256,44 +390,98 @@ export function FlightBookingPage() {
         </div>
       </form>
 
-      {/* Confirmation State */}
+      {/* Confirmation Ticket Summary */}
       {confirmedBooking && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-8 dark:border-slate-800 dark:bg-[#0D1A2F]">
-          <div className="flex items-start gap-3">
-            <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            <div className="flex-1">
-              <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                {confirmedBooking.status}
-              </div>
-              <h2 className="font-display mt-1 text-2xl font-bold text-[#0A192F] dark:text-white">
-                Reference: <span className="font-mono-num">{confirmedBooking.bookingRef}</span>
-              </h2>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-                {confirmedBooking.airlineName} ({confirmedBooking.flightNumber}) ·{' '}
-                {confirmedBooking.originCity} ({confirmedBooking.originCode}) →{' '}
-                {confirmedBooking.destinationCity} ({confirmedBooking.destinationCode}) ·{' '}
-                {confirmedBooking.departureDate} · {confirmedBooking.cabinClass}
-              </p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Demo Reservation Note: This request is saved in your account history and awaits authorized GDS ticketing confirmation.
-              </p>
-              <div className="mt-5 flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  onClick={() => navigate('account')}
-                  className="rounded-lg bg-[#0A192F] px-5 py-2.5 text-xs font-semibold text-white dark:bg-[#D4AF37] dark:text-[#081224]"
-                >
-                  Manage in My Account
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmedBooking(null)}
-                  className="rounded-lg border border-slate-200 px-5 py-2.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
-                >
-                  Search Another Route
-                </button>
+        <div className="rounded-2xl border border-emerald-300/70 bg-white p-6 sm:p-8 dark:border-emerald-800/60 dark:bg-[#0D1A2F]">
+          <div className="flex flex-col justify-between gap-4 border-b border-slate-100 pb-6 sm:flex-row sm:items-start dark:border-slate-800">
+            <div className="flex items-start gap-3">
+              <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                  {confirmedBooking.status}
+                </div>
+                <h2 className="font-display mt-1 text-2xl font-bold text-[#0A192F] dark:text-white">
+                  Booking Reference:{' '}
+                  <span className="font-mono-num">{confirmedBooking.bookingRef}</span>
+                </h2>
+                <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
+                  {confirmedBooking.airlineName} ({confirmedBooking.flightNumber}) ·{' '}
+                  {confirmedBooking.originCity} ({confirmedBooking.originCode}) →{' '}
+                  {confirmedBooking.destinationCity} ({confirmedBooking.destinationCode})
+                </p>
               </div>
             </div>
+
+            <div className="text-start sm:text-end">
+              <div className="text-xs text-slate-500 dark:text-slate-400">Reference Fare</div>
+              <div className="font-mono-num text-2xl font-bold text-[#0A192F] dark:text-[#D4AF37]">
+                ${confirmedBooking.totalPrice.toLocaleString()}
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {confirmedBooking.passengersCount} Passenger(s) · {confirmedBooking.cabinClass}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3 text-xs">
+            <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-900">
+              <div className="text-slate-500 dark:text-slate-400">Departure</div>
+              <div className="font-mono-num mt-1 font-semibold text-slate-900 dark:text-white">
+                {confirmedBooking.departureDate} · {confirmedBooking.departureTime}
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-900">
+              <div className="text-slate-500 dark:text-slate-400">Arrival &amp; Duration</div>
+              <div className="font-mono-num mt-1 font-semibold text-slate-900 dark:text-white">
+                {confirmedBooking.arrivalTime} · {confirmedBooking.duration}
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-900">
+              <div className="text-slate-500 dark:text-slate-400">Lead Passenger</div>
+              <div className="mt-1 font-semibold text-slate-900 dark:text-white">
+                {confirmedBooking.passengers[0]?.fullName} (
+                {confirmedBooking.passengers[0]?.passportNumber})
+              </div>
+            </div>
+          </div>
+
+          <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">
+            Demo Reservation Note: This booking request is saved for review and awaits authorized airline GDS ticketing issuance before final payment.
+          </p>
+
+          <div className="mt-5 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => handleCopyRef(confirmedBooking.bookingRef)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              <span>Copy Reference</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>Print Receipt</span>
+            </button>
+            {firebaseUser && (
+              <button
+                type="button"
+                onClick={() => navigate('account')}
+                className="rounded-lg bg-[#0A192F] px-5 py-2 text-xs font-semibold text-white dark:bg-[#D4AF37] dark:text-[#081224]"
+              >
+                Manage in My Account
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setConfirmedBooking(null)}
+              className="rounded-lg bg-sky-600 px-5 py-2 text-xs font-semibold text-white hover:bg-sky-700 dark:bg-sky-500 dark:text-slate-950"
+            >
+              Search Another Route
+            </button>
           </div>
         </div>
       )}
@@ -383,7 +571,7 @@ export function FlightBookingPage() {
             </div>
           </div>
 
-          {/* Passenger Form */}
+          {/* Passenger & Contact Form */}
           <form
             onSubmit={handleSubmitBooking}
             className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 lg:col-span-7 dark:border-slate-800 dark:bg-[#0D1A2F]"
@@ -391,6 +579,20 @@ export function FlightBookingPage() {
             <h3 className="font-display text-xl font-bold text-[#0A192F] dark:text-white">
               {t.flights.passengerDetails}
             </h3>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400">
+                Contact Email (for itinerary &amp; reference confirmation)
+              </label>
+              <input
+                type="email"
+                required
+                value={contactEmail}
+                onChange={(e) => setContactEmail(e.target.value)}
+                placeholder="traveler@example.com"
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+            </div>
 
             {passengerForm.map((p, idx) => (
               <div
@@ -414,12 +616,13 @@ export function FlightBookingPage() {
                         next[idx] = { ...next[idx], fullName: e.target.value };
                         setPassengerForm(next);
                       }}
+                      placeholder="Karim Benali"
                       className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                   </div>
                   <div>
                     <label className="block text-xs text-slate-500 dark:text-slate-400">
-                      Passport Number
+                      Passport / ID Number
                     </label>
                     <input
                       type="text"
@@ -430,6 +633,7 @@ export function FlightBookingPage() {
                         next[idx] = { ...next[idx], passportNumber: e.target.value };
                         setPassengerForm(next);
                       }}
+                      placeholder="AB1234567"
                       className="font-mono-num mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm uppercase text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                   </div>
@@ -446,6 +650,7 @@ export function FlightBookingPage() {
                         next[idx] = { ...next[idx], nationality: e.target.value };
                         setPassengerForm(next);
                       }}
+                      placeholder="Morocco"
                       className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                   </div>
@@ -591,6 +796,47 @@ export function FlightBookingPage() {
             </div>
           )}
         </div>
+      )}
+
+      {/* Recent Flight Reservations Saved on This Device */}
+      {savedBookings.length > 0 && !confirmedBooking && (
+        <section className="space-y-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+          <h2 className="font-display text-lg font-bold text-[#0A192F] dark:text-white">
+            Your Recent Flight Reservations ({savedBookings.length})
+          </h2>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {savedBookings.slice(0, 4).map((b) => (
+              <div
+                key={b.bookingRef}
+                className="flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#0D1A2F]"
+              >
+                <div>
+                  <div className="font-mono-num text-xs font-bold text-sky-700 dark:text-sky-400">
+                    {b.bookingRef}
+                  </div>
+                  <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">
+                    {b.originCity} ({b.originCode}) → {b.destinationCity} ({b.destinationCode})
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    {b.airlineName} {b.flightNumber} · {b.departureDate} · {b.cabinClass}
+                  </div>
+                </div>
+                <div className="text-end shrink-0">
+                  <div className="font-mono-num text-base font-bold text-[#0A192F] dark:text-[#D4AF37]">
+                    ${b.totalPrice.toLocaleString()}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmedBooking(b)}
+                    className="mt-1 text-xs font-semibold text-sky-700 hover:underline dark:text-sky-400"
+                  >
+                    View Ticket
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

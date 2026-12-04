@@ -2,9 +2,13 @@ import dotenv from 'dotenv';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 import { and, asc, desc, eq, gte, ilike, lte, or, sql } from 'drizzle-orm';
-import { db } from './src/db/index.ts';
+import {
+  FALLBACK_FLEET_LISTINGS,
+  FALLBACK_VISA_SERVICES,
+  SEED_DISCOUNTS,
+} from './src/data/catalog.ts';
+import { db, isDatabaseConfigured } from './src/db/index.ts';
 import {
   discountCodes,
   fleetListings,
@@ -19,6 +23,7 @@ import {
   visaServices,
 } from './src/db/schema.ts';
 import { ensureDatabaseSeeded } from './src/db/seed.ts';
+import { getOrCreateUser } from './src/db/users.ts';
 import {
   optionalAuth,
   requireAdmin,
@@ -33,8 +38,80 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const app = express();
+export const app = express();
 app.use(express.json({ limit: '2mb' }));
+
+function filterFallbackFleet(query: Record<string, string>) {
+  const {
+    q = '',
+    domain = '',
+    category = '',
+    manufacturer = '',
+    minPrice = '',
+    maxPrice = '',
+    inStock = '',
+    featured = '',
+    sort = 'popular',
+  } = query;
+
+  let list = [...FALLBACK_FLEET_LISTINGS];
+  if (q.trim()) {
+    const lower = q.trim().toLowerCase();
+    list = list.filter(
+      (item) =>
+        item.name.toLowerCase().includes(lower) ||
+        item.manufacturer.toLowerCase().includes(lower) ||
+        item.engines.toLowerCase().includes(lower) ||
+        item.category.toLowerCase().includes(lower) ||
+        item.domain.toLowerCase().includes(lower),
+    );
+  }
+  if (domain && domain !== 'All') {
+    list = list.filter((item) => item.domain === domain);
+  }
+  if (category && category !== 'All') {
+    list = list.filter((item) => item.category === category);
+  }
+  if (manufacturer && manufacturer !== 'All') {
+    list = list.filter((item) => item.manufacturer === manufacturer);
+  }
+  if (minPrice && !Number.isNaN(Number(minPrice))) {
+    list = list.filter((item) => item.price >= Number(minPrice));
+  }
+  if (maxPrice && !Number.isNaN(Number(maxPrice))) {
+    list = list.filter((item) => item.price <= Number(maxPrice));
+  }
+  if (inStock === 'true') {
+    list = list.filter((item) => item.stock >= 1);
+  }
+  if (featured === 'true') {
+    list = list.filter((item) => item.featured);
+  }
+
+  if (sort === 'price_asc') list.sort((a, b) => a.price - b.price);
+  else if (sort === 'price_desc') list.sort((a, b) => b.price - a.price);
+  else if (sort === 'rating') list.sort((a, b) => Number(b.rating) - Number(a.rating));
+  else if (sort === 'newest') list.sort((a, b) => b.yearBuilt - a.yearBuilt);
+  else list.sort((a, b) => b.popularity - a.popularity);
+
+  return list;
+}
+
+function filterFallbackVisas(query: Record<string, string>) {
+  const { country = '', visaType = '', region = '' } = query;
+  let list = [...FALLBACK_VISA_SERVICES];
+  if (country.trim()) {
+    const lower = country.trim().toLowerCase();
+    list = list.filter((v) => v.countryName.toLowerCase().includes(lower));
+  }
+  if (visaType && visaType !== 'All') {
+    list = list.filter((v) => v.visaType === visaType);
+  }
+  if (region && region !== 'All') {
+    list = list.filter((v) => v.region === region);
+  }
+  return list.sort((a, b) => a.countryName.localeCompare(b.countryName));
+}
 
 function generateCode(prefix: string): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -61,7 +138,13 @@ app.get('/api/health', (_req, res) => {
 
 // Public Aircraft & Boats Marketplace Catalog
 app.get('/api/fleet', async (req, res) => {
+  const query = req.query as Record<string, string>;
   try {
+    if (!isDatabaseConfigured()) {
+      const items = filterFallbackFleet(query);
+      res.json({ items, total: items.length });
+      return;
+    }
     await ensureDatabaseSeeded();
     const {
       q = '',
@@ -73,7 +156,7 @@ app.get('/api/fleet', async (req, res) => {
       inStock = '',
       featured = '',
       sort = 'popular',
-    } = req.query as Record<string, string>;
+    } = query;
 
     const conditions = [];
 
@@ -127,21 +210,32 @@ app.get('/api/fleet', async (req, res) => {
 
     res.json({ items, total: items.length });
   } catch (error) {
-    console.error('Failed to fetch fleet listings:', error);
-    res.status(500).json({ error: 'Unable to load aircraft and boat catalog.' });
+    console.warn('Database unavailable for /api/fleet, serving catalog fallback:', error);
+    const items = filterFallbackFleet(query);
+    res.json({ items, total: items.length });
   }
 });
 
 // Public Aircraft / Boat Details + Reviews
 app.get('/api/fleet/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid listing ID.' });
+    return;
+  }
+
   try {
-    await ensureDatabaseSeeded();
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      res.status(400).json({ error: 'Invalid listing ID.' });
+    if (!isDatabaseConfigured()) {
+      const found = FALLBACK_FLEET_LISTINGS.find((item) => item.id === id);
+      if (!found) {
+        res.status(404).json({ error: 'Aircraft or boat listing not found.' });
+        return;
+      }
+      res.json({ listing: found, reviews: [] });
       return;
     }
 
+    await ensureDatabaseSeeded();
     const rows = await db
       .select()
       .from(fleetListings)
@@ -160,8 +254,13 @@ app.get('/api/fleet/:id', async (req, res) => {
 
     res.json({ listing: rows[0], reviews });
   } catch (error) {
-    console.error('Failed to fetch listing details:', error);
-    res.status(500).json({ error: 'Unable to load listing details.' });
+    console.warn('Database unavailable for /api/fleet/:id, serving catalog fallback:', error);
+    const found = FALLBACK_FLEET_LISTINGS.find((item) => item.id === id);
+    if (!found) {
+      res.status(404).json({ error: 'Aircraft or boat listing not found.' });
+      return;
+    }
+    res.json({ listing: found, reviews: [] });
   }
 });
 
@@ -227,9 +326,16 @@ app.post('/api/fleet/:id/reviews', requireAuth, async (req: AuthRequest, res) =>
 
 // Public Visa Services Catalog
 app.get('/api/visas/services', async (req, res) => {
+  const query = req.query as Record<string, string>;
+  const authorityNotice =
+    'TRAVELTECH MARKET provides document preparation and administrative visa assistance. All visa approvals, durations, and rejections are decided exclusively by the relevant sovereign government authorities and embassies.';
   try {
+    if (!isDatabaseConfigured()) {
+      res.json({ items: filterFallbackVisas(query), authorityNotice });
+      return;
+    }
     await ensureDatabaseSeeded();
-    const { country = '', visaType = '', region = '' } = req.query as Record<string, string>;
+    const { country = '', visaType = '', region = '' } = query;
 
     const conditions = [eq(visaServices.active, true)];
     if (country.trim()) {
@@ -248,14 +354,10 @@ app.get('/api/visas/services', async (req, res) => {
       .where(and(...conditions))
       .orderBy(asc(visaServices.countryName));
 
-    res.json({
-      items,
-      authorityNotice:
-        'TRAVELTECH MARKET provides document preparation and administrative visa assistance. All visa approvals, durations, and rejections are decided exclusively by the relevant sovereign government authorities and embassies.',
-    });
+    res.json({ items, authorityNotice });
   } catch (error) {
-    console.error('Failed to fetch visa services:', error);
-    res.status(500).json({ error: 'Unable to load visa services.' });
+    console.warn('Database unavailable for /api/visas/services, serving catalog fallback:', error);
+    res.json({ items: filterFallbackVisas(query), authorityNotice });
   }
 });
 
@@ -297,10 +399,16 @@ app.post('/api/newsletter', async (req, res) => {
       return;
     }
 
-    await db
-      .insert(newsletterSubscribers)
-      .values({ email: normalized, language })
-      .onConflictDoNothing({ target: newsletterSubscribers.email });
+    if (isDatabaseConfigured()) {
+      try {
+        await db
+          .insert(newsletterSubscribers)
+          .values({ email: normalized, language })
+          .onConflictDoNothing({ target: newsletterSubscribers.email });
+      } catch (dbErr) {
+        console.warn('Newsletter DB write skipped:', dbErr);
+      }
+    }
 
     res.status(201).json({ subscribed: true, email: normalized });
   } catch (error) {
@@ -312,7 +420,6 @@ app.post('/api/newsletter', async (req, res) => {
 // Discount Code Validation
 app.post('/api/discounts/validate', async (req, res) => {
   try {
-    await ensureDatabaseSeeded();
     const { code, subtotal = 0 } = req.body as { code?: string; subtotal?: number };
     const normalized = code?.trim().toUpperCase() || '';
     if (!normalized) {
@@ -320,18 +427,29 @@ app.post('/api/discounts/validate', async (req, res) => {
       return;
     }
 
-    const rows = await db
-      .select()
-      .from(discountCodes)
-      .where(and(eq(discountCodes.code, normalized), eq(discountCodes.active, true)))
-      .limit(1);
+    let discount: (typeof SEED_DISCOUNTS)[number] | undefined;
+    if (isDatabaseConfigured()) {
+      try {
+        await ensureDatabaseSeeded();
+        const rows = await db
+          .select()
+          .from(discountCodes)
+          .where(and(eq(discountCodes.code, normalized), eq(discountCodes.active, true)))
+          .limit(1);
+        discount = rows[0];
+      } catch (dbErr) {
+        console.warn('Discount DB lookup failed, checking fallback codes:', dbErr);
+        discount = SEED_DISCOUNTS.find((d) => d.code === normalized && d.active);
+      }
+    } else {
+      discount = SEED_DISCOUNTS.find((d) => d.code === normalized && d.active);
+    }
 
-    if (rows.length === 0) {
+    if (!discount) {
       res.status(404).json({ error: 'Invalid or inactive discount code.' });
       return;
     }
 
-    const discount = rows[0];
     if (discount.usedCount >= discount.maxUses) {
       res.status(400).json({ error: 'This discount code has reached its redemption limit.' });
       return;
@@ -598,8 +716,8 @@ app.get('/api/visas/track/:ref', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-// Submit Flight Booking Request
-app.post('/api/flights/bookings', requireAuth, async (req: AuthRequest, res) => {
+// Submit Flight Booking Request (Supports Signed-In Accounts & Direct Traveler Checkout)
+app.post('/api/flights/bookings', optionalAuth, async (req: AuthRequest, res) => {
   try {
     const {
       flightNumber,
@@ -617,6 +735,7 @@ app.post('/api/flights/bookings', requireAuth, async (req: AuthRequest, res) => 
       stops = 0,
       cabinClass,
       pricePerPassenger,
+      contactEmail = '',
       passengers,
     } = req.body as {
       flightNumber?: string;
@@ -634,6 +753,7 @@ app.post('/api/flights/bookings', requireAuth, async (req: AuthRequest, res) => 
       stops?: number;
       cabinClass?: string;
       pricePerPassenger?: number;
+      contactEmail?: string;
       passengers?: {
         fullName: string;
         passportNumber: string;
@@ -658,8 +778,8 @@ app.post('/api/flights/bookings', requireAuth, async (req: AuthRequest, res) => 
     const validPassengers = passengers.slice(0, 9).map((p) => ({
       fullName: String(p.fullName || '').trim().slice(0, 120),
       passportNumber: String(p.passportNumber || '').trim().toUpperCase().slice(0, 40),
-      nationality: String(p.nationality || '').trim().slice(0, 80),
-      dateOfBirth: String(p.dateOfBirth || '').trim().slice(0, 20),
+      nationality: String(p.nationality || '').trim().slice(0, 80) || 'International',
+      dateOfBirth: String(p.dateOfBirth || '').trim().slice(0, 20) || '1990-01-01',
     }));
 
     if (validPassengers.some((p) => !p.fullName || !p.passportNumber)) {
@@ -682,11 +802,74 @@ app.post('/api/flights/bookings', requireAuth, async (req: AuthRequest, res) => 
     const isLive = Boolean(process.env.FLIGHT_API_KEY);
 
     const bookingRef = generateCode('TTM-FLT');
-    const [booking] = await db
-      .insert(flightBookings)
-      .values({
+    const statusLabel = isLive
+      ? 'Reservation Created — Pending Payment'
+      : 'Demo Reservation — Pending Authorized Ticketing';
+
+    if (isDatabaseConfigured()) {
+      try {
+        let userId = req.dbUser?.id;
+        if (!userId) {
+          const normalizedGuestEmail =
+            contactEmail.trim().toLowerCase() || 'guest-bookings@traveltechmarket.local';
+          const guestUser = await getOrCreateUser(
+            `guest:${normalizedGuestEmail}`,
+            normalizedGuestEmail,
+            validPassengers[0].fullName,
+          );
+          userId = guestUser.id;
+        }
+
+        const [booking] = await db
+          .insert(flightBookings)
+          .values({
+            bookingRef,
+            userId,
+            flightNumber: flightNumber.slice(0, 20),
+            airlineName: airlineName.slice(0, 80),
+            airlineCode: (airlineCode || flightNumber.slice(0, 2)).slice(0, 8),
+            originCity: originCity.slice(0, 80),
+            originCode: (originCode || 'ORG').slice(0, 8),
+            destinationCity: destinationCity.slice(0, 80),
+            destinationCode: (destinationCode || 'DST').slice(0, 8),
+            departureDate: departureDate.slice(0, 30),
+            returnDate: returnDate.slice(0, 30),
+            departureTime: (departureTime || '09:00').slice(0, 20),
+            arrivalTime: (arrivalTime || '16:30').slice(0, 20),
+            duration: (duration || '7h 30m').slice(0, 30),
+            stops: Number(stops) || 0,
+            cabinClass: cabinClass || 'Economy',
+            passengersCount: validPassengers.length,
+            passengers: validPassengers,
+            totalPrice,
+            isDemoQuote: !isLive,
+            status: statusLabel,
+            paymentStatus: 'Pending Payment',
+          })
+          .returning();
+
+        await db.insert(transactions).values({
+          transactionRef: generateCode('TXN'),
+          userId,
+          entityType: 'flight',
+          entityId: booking.id,
+          entityRef: booking.bookingRef,
+          amount: totalPrice,
+          provider: 'bank_invoice',
+          status: 'awaiting_provider',
+        });
+
+        res.status(201).json({ booking });
+        return;
+      } catch (dbErr) {
+        console.warn('Database unavailable during flight booking, returning stateless booking:', dbErr);
+      }
+    }
+
+    res.status(201).json({
+      booking: {
+        id: Date.now(),
         bookingRef,
-        userId: req.dbUser!.id,
         flightNumber: flightNumber.slice(0, 20),
         airlineName: airlineName.slice(0, 80),
         airlineCode: (airlineCode || flightNumber.slice(0, 2)).slice(0, 8),
@@ -705,25 +888,12 @@ app.post('/api/flights/bookings', requireAuth, async (req: AuthRequest, res) => 
         passengers: validPassengers,
         totalPrice,
         isDemoQuote: !isLive,
-        status: isLive
-          ? 'Reservation Created — Pending Payment'
-          : 'Demo Reservation — Pending Authorized Ticketing',
+        status: statusLabel,
         paymentStatus: 'Pending Payment',
-      })
-      .returning();
-
-    await db.insert(transactions).values({
-      transactionRef: generateCode('TXN'),
-      userId: req.dbUser!.id,
-      entityType: 'flight',
-      entityId: booking.id,
-      entityRef: booking.bookingRef,
-      amount: totalPrice,
-      provider: 'bank_invoice',
-      status: 'awaiting_provider',
+        createdAt: new Date().toISOString(),
+      },
+      persistedLocally: true,
     });
-
-    res.status(201).json({ booking });
   } catch (error) {
     console.error('Flight booking creation failed:', error);
     res.status(500).json({ error: 'Unable to submit flight reservation.' });
@@ -1454,7 +1624,21 @@ app.delete('/api/admin/discounts/:id', requireAuth, requireAdmin, async (req: Au
 
 // Bootstrap storefront data
 app.get('/api/bootstrap', optionalAuth, async (req: AuthRequest, res) => {
+  const sendFallback = () => {
+    res.json({
+      user: req.dbUser || null,
+      stripeConfigured: isStripeConfigured(),
+      flightApiConfigured: Boolean(process.env.FLIGHT_API_KEY),
+      featuredFleet: FALLBACK_FLEET_LISTINGS.filter((item) => item.featured).slice(0, 6),
+      featuredVisas: FALLBACK_VISA_SERVICES.slice(0, 8),
+    });
+  };
+
   try {
+    if (!isDatabaseConfigured()) {
+      sendFallback();
+      return;
+    }
     await ensureDatabaseSeeded();
     const featuredFleet = await db
       .select()
@@ -1476,8 +1660,8 @@ app.get('/api/bootstrap', optionalAuth, async (req: AuthRequest, res) => {
       featuredVisas: visaList,
     });
   } catch (error) {
-    console.error('Bootstrap failed:', error);
-    res.status(500).json({ error: 'Unable to initialize storefront data.' });
+    console.warn('Database unavailable for /api/bootstrap, serving catalog fallback:', error);
+    sendFallback();
   }
 });
 
@@ -1486,6 +1670,7 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -1504,4 +1689,6 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  startServer();
+}

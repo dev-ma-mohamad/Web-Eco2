@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext.tsx';
+import { FALLBACK_VISA_SERVICES } from '../data/catalog.ts';
 import type { VisaApplication, VisaDocumentMeta, VisaService } from '../types/index.ts';
 
 export function VisaServicesPage() {
@@ -46,15 +47,25 @@ export function VisaServicesPage() {
     if (selectedRegion !== 'All') params.set('region', selectedRegion);
 
     fetch(`/api/visas/services?${params.toString()}`)
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error('Visa fetch failed');
+        return res.json();
+      })
       .then((data: { items?: VisaService[] }) => {
         setServices(data.items || []);
       })
       .catch(() => {
-        showToast('Unable to load visa services.', 'error');
+        let local = [...FALLBACK_VISA_SERVICES];
+        if (countryQuery.trim()) {
+          const lower = countryQuery.trim().toLowerCase();
+          local = local.filter((v) => v.countryName.toLowerCase().includes(lower));
+        }
+        if (selectedType !== 'All') local = local.filter((v) => v.visaType === selectedType);
+        if (selectedRegion !== 'All') local = local.filter((v) => v.region === selectedRegion);
+        setServices(local);
       })
       .finally(() => setLoading(false));
-  }, [countryQuery, selectedType, selectedRegion, showToast]);
+  }, [countryQuery, selectedType, selectedRegion]);
 
   const sortedServices = useMemo(() => {
     const list = [...services];
